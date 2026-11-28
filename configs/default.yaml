@@ -1,0 +1,43 @@
+project:
+  name: iot-adaptive-data-reduction
+  version: 0.1.0
+
+experiment:
+  name: baseline_skab
+  random_seed: 42            # only Isolation Forest is random; the baselines are deterministic
+
+paths:
+  data_raw: data/raw
+  results: results
+
+dataset:
+  name: SKAB
+  channels: informative      # 'all' or 'informative' (see dataset profile)
+  calibration_fraction: 0.5  # first part of the normal segment, used for statistics and thresholds
+  include_recovery: false    # false = stream cut at the end of the anomaly segment
+
+reduction:
+  policy: send_on_delta      # full | fixed_period | send_on_delta
+  params:
+    k: 2.0                   # threshold in calibration std units
+
+reconstruction:
+  method: zero_order_hold
+
+detection:
+  algorithm: isolation_forest
+  n_estimators: 100
+  threshold_quantile: 0.995  # quantile of calibration scores used as alarm threshold
+
+evaluation:
+  detection_window: 30       # an anomaly counts as detected if alarmed within N samples of its start
+  metrics:
+    - data_reduction_rate (DRR)
+    - precision
+    - recall
+    - f1 
+    - false_alarm_rate (FNR)
+    - detection_delay
+    - reconstruction_nrmse
+
+
