@@ -1,0 +1,11 @@
+README.md
+pyproject.toml
+src/iot_adaptive_data_reduction.egg-info/PKG-INFO
+src/iot_adaptive_data_reduction.egg-info/SOURCES.txt
+src/iot_adaptive_data_reduction.egg-info/dependency_links.txt
+src/iot_adaptive_data_reduction.egg-info/requires.txt
+src/iot_adaptive_data_reduction.egg-info/top_level.txt
+src/iot_reduction/__init__.py
+src/iot_reduction/domain/__init__.py
+src/iot_reduction/ingestion/__init__.py
+src/iot_reduction/preprocessing/__init__.py
