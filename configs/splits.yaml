@@ -1,0 +1,20 @@
+
+protocols:
+  A:
+    name: chronological_generalization
+    train:
+      - G1
+    validation:
+      - G2
+    test:
+      - G3
+      - G4
+
+  B:
+    name: group_aware_evaluation
+    strategy: leave_one_group_out
+    groups:
+      - G1
+      - G2
+      - G3
+      - G4
