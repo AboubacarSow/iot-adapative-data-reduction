@@ -1,20 +1,63 @@
+# Frozen dataset splits. Do not edit after results have been looked at.
+#
+# Groups are acquisition sessions, listed in chronological order (verified against the recording
+# start times by tests/unit/test_splits.py). Whole groups are assigned to a set, so recordings of
+# one session never appear on both sides of a split.
+
+groups:
+  G1:  # other, 8 Feb 2020: rotor imbalance, water level changes, cavitation, warmer water
+    - other/5
+    - other/6
+    - other/7
+    - other/8
+    - other/9
+    - other/10
+    - other/11
+    - other/12
+    - other/13
+    - other/14
+  G2:  # other, 1 Mar 2020: fluid leaks and additions
+    - other/1
+    - other/2
+    - other/3
+    - other/4
+  G3:  # valve1, 9 Mar 2020: valve closed at the pump inlet
+    - valve1/0
+    - valve1/1
+    - valve1/2
+    - valve1/3
+    - valve1/4
+    - valve1/5
+    - valve1/6
+    - valve1/7
+    - valve1/8
+    - valve1/9
+    - valve1/10
+    - valve1/11
+    - valve1/12
+    - valve1/13
+    - valve1/14
+    - valve1/15
+  G4:  # valve2, 9 Mar 2020 (later): valve closed at the pump outlet
+    - valve2/0
+    - valve2/1
+    - valve2/2
+    - valve2/3
 
 protocols:
-  A:
+  A:  # chronological generalization, two-set form (current)
     name: chronological_generalization
-    train:
-      - G1
-    validation:
-      - G2
-    test:
-      - G3
-      - G4
+    train: []          # empty: each recording is calibrated on its own first part
+    validation: [G1, G2]
+    test: [G3, G4]
 
-  B:
+  A_three_set:  # chronological generalization, final form (same test set as A)
+    name: chronological_generalization
+    train: [G1]
+    validation: [G2]
+    test: [G3, G4]
+
+  B:  # robustness analysis: each group is held out once, the others are used for validation
     name: group_aware_evaluation
     strategy: leave_one_group_out
-    groups:
-      - G1
-      - G2
-      - G3
-      - G4
+    groups: [G1, G2, G3, G4]

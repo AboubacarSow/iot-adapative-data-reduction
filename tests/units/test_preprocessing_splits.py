@@ -1,7 +1,22 @@
+import csv
+import os
+from datetime import datetime
+from pathlib import Path
 
 import pytest
+import yaml
 
-from iot_reduction.preprocessing.splits import AcquisitionGroup, DatasetSplit, DataSplits, create_splits, generate_grouped_splits, random_group_split, split_by_groups, validate_groups
+from iot_reduction.preprocessing.splits import (
+    AcquisitionGroup,
+    DatasetSplit,
+    DataSplits,
+    check_coverage,
+    create_splits,
+    leave_one_group_out,
+    split_by_groups,
+    validate_groups,
+)
+
 
 # Fixtures
 
@@ -14,12 +29,17 @@ def acquisition_groups():
         AcquisitionGroup("G4", ("valve2/0",)),
     )
 
+
 # DatasetSplit
 
 def test_dataset_split_accepts_unique_recordings():
     split = DatasetSplit(("other/1", "other/2"))
 
     assert split.recordings == ("other/1", "other/2")
+
+
+def test_dataset_split_accepts_no_recordings():
+    assert DatasetSplit(()).recordings == ()
 
 
 def test_dataset_split_rejects_duplicate_recordings():
@@ -32,7 +52,7 @@ def test_dataset_split_rejects_empty_names():
         DatasetSplit(("other/1", " "))
 
 
-## DataSplits
+# DataSplits
 
 def test_data_splits_accepts_disjoint_sets():
     splits = DataSplits(
@@ -44,6 +64,34 @@ def test_data_splits_accepts_disjoint_sets():
     assert len(splits.train.recordings) == 2
     assert len(splits.validation.recordings) == 1
     assert len(splits.test.recordings) == 1
+
+
+def test_data_splits_accepts_empty_train_set():
+    splits = DataSplits(
+        train=DatasetSplit(()),
+        validation=DatasetSplit(("other/3",)),
+        test=DatasetSplit(("valve1/0",)),
+    )
+
+    assert splits.train.recordings == ()
+
+
+def test_data_splits_rejects_empty_validation_set():
+    with pytest.raises(ValueError, match="validation set cannot be empty"):
+        DataSplits(
+            train=DatasetSplit(("other/1",)),
+            validation=DatasetSplit(()),
+            test=DatasetSplit(("valve1/0",)),
+        )
+
+
+def test_data_splits_rejects_empty_test_set():
+    with pytest.raises(ValueError, match="test set cannot be empty"):
+        DataSplits(
+            train=DatasetSplit(("other/1",)),
+            validation=DatasetSplit(("other/2",)),
+            test=DatasetSplit(()),
+        )
 
 
 def test_data_splits_rejects_train_validation_overlap():
@@ -72,7 +120,9 @@ def test_data_splits_rejects_validation_test_overlap():
             test=DatasetSplit(("other/2",)),
         )
 
-# Create_splits
+
+# create_splits
+
 def test_create_splits_returns_three_disjoint_sets():
     splits = create_splits(
         train=("other/1", "other/2"),
@@ -85,34 +135,22 @@ def test_create_splits_returns_three_disjoint_sets():
     assert splits.test.recordings == ("valve1/0",)
 
 
-def test_create_splits_rejects_overlapping_recordings():
+def test_create_splits_rejects_train_validation_overlap():
     with pytest.raises(ValueError, match="Train and validation"):
-        create_splits(
-            train=("other/1",),
-            validation=("other/1",),
-            test=("valve1/0",),
-        )
+        create_splits(("other/1",), ("other/1",), ("valve1/0",))
 
 
-def test_data_splits_rejects_train_test_overlap():
+def test_create_splits_rejects_train_test_overlap():
     with pytest.raises(ValueError, match="Train and test"):
-        create_splits(
-            ("other/1",),
-            ("other/2",),
-            ("other/1",),
-        )
+        create_splits(("other/1",), ("other/2",), ("other/1",))
 
 
-def test_data_splits_rejects_validation_test_overlap():
+def test_create_splits_rejects_validation_test_overlap():
     with pytest.raises(ValueError, match="Validation and test"):
-        create_splits(
-            ("other/1",),
-            ("other/2",),
-            ("other/2",),
-        )
+        create_splits(("other/1",), ("other/2",), ("other/2",))
 
 
-# AcquisitionGroup
+# AcquisitionGroup and validate_groups
 
 def test_acquisition_group_accepts_valid_data():
     group = AcquisitionGroup("G1", ("other/1", "other/2"))
@@ -135,11 +173,6 @@ def test_acquisition_group_rejects_duplicate_recordings():
     with pytest.raises(ValueError, match="duplicate"):
         AcquisitionGroup("G1", ("other/1", "other/1"))
 
-
-
-
-
-# validate_groups
 
 def test_validate_groups_accepts_unique_groups(acquisition_groups):
     validate_groups(acquisition_groups)
@@ -165,8 +198,6 @@ def test_validate_groups_rejects_recordings_in_multiple_groups():
         validate_groups(groups)
 
 
-
-
 # split_by_groups
 
 def test_split_by_groups_assigns_recordings_correctly(acquisition_groups):
@@ -182,220 +213,214 @@ def test_split_by_groups_assigns_recordings_correctly(acquisition_groups):
     assert splits.test.recordings == ("valve2/0",)
 
 
+def test_split_by_groups_supports_the_two_set_form(acquisition_groups):
+    splits = split_by_groups(
+        acquisition_groups,
+        train_groups=(),
+        validation_groups=("G1", "G2"),
+        test_groups=("G3", "G4"),
+    )
+
+    assert splits.train.recordings == ()
+    assert splits.validation.recordings == ("other/1", "other/2", "other/3")
+    assert splits.test.recordings == ("valve1/0", "valve1/1", "valve2/0")
+
+
 def test_split_by_groups_rejects_group_assigned_twice(acquisition_groups):
     with pytest.raises(ValueError, match="multiple splits"):
-        split_by_groups(
-            acquisition_groups,
-            ("G1",),
-            ("G1",),
-            ("G4",),
-        )
+        split_by_groups(acquisition_groups, ("G1",), ("G1",), ("G4",))
 
 
 def test_split_by_groups_rejects_unknown_group(acquisition_groups):
     with pytest.raises(ValueError, match="Unknown acquisition groups"):
-        split_by_groups(
-            acquisition_groups,
-            ("G1",),
-            ("G5",),
-            ("G4",),
-        )
+        split_by_groups(acquisition_groups, ("G1",), ("G5",), ("G4",))
 
 
-def test_split_by_groups_accepts_empty_assignment(acquisition_groups):
-    splits = split_by_groups(
-        acquisition_groups,
-        ("G1", "G2"),
-        (),
-        ("G3", "G4"),
-    )
-
-    assert splits.validation.recordings == ()
+def test_split_by_groups_rejects_empty_validation_assignment(acquisition_groups):
+    with pytest.raises(ValueError, match="validation set cannot be empty"):
+        split_by_groups(acquisition_groups, ("G1", "G2"), (), ("G3", "G4"))
 
 
-# random_group_split
-
-def test_random_group_split_assigns_all_recordings(acquisition_groups):
-    splits = random_group_split(
-        acquisition_groups,
-        train_ratio=0.5,
-        validation_ratio=0.25,
-        test_ratio=0.25,
-        random_state=42,
-    )
-
-    all_split_recordings = (
-        splits.train.recordings
-        + splits.validation.recordings
-        + splits.test.recordings
-    )
-
-    expected_recordings = tuple(
-        recording
-        for group in acquisition_groups
-        for recording in group.recordings
-    )
-
-    assert set(all_split_recordings) == set(expected_recordings)
+def test_split_by_groups_rejects_empty_test_assignment(acquisition_groups):
+    with pytest.raises(ValueError, match="test set cannot be empty"):
+        split_by_groups(acquisition_groups, ("G1",), ("G2", "G3", "G4"), ())
 
 
-def test_random_group_split_is_reproducible(acquisition_groups):
-    first = random_group_split(
-        acquisition_groups, 0.5, 0.25, 0.25, random_state=42
-    )
+# leave_one_group_out
 
-    second = random_group_split(
-        acquisition_groups, 0.5, 0.25, 0.25, random_state=42
-    )
+def test_leave_one_group_out_returns_one_fold_per_group(acquisition_groups):
+    folds = leave_one_group_out(acquisition_groups)
 
-    assert first == second
+    assert list(folds) == ["G1", "G2", "G3", "G4"]
 
 
-def test_random_group_split_keeps_groups_together(acquisition_groups):
-    splits = random_group_split(
-        acquisition_groups,
-        0.5,
-        0.25,
-        0.25,
-        random_state=42,
-    )
-
-    assignments = (
-        set(splits.train.recordings),
-        set(splits.validation.recordings),
-        set(splits.test.recordings),
-    )
+def test_leave_one_group_out_uses_the_held_out_group_as_test(acquisition_groups):
+    folds = leave_one_group_out(acquisition_groups)
 
     for group in acquisition_groups:
-        group_recordings = set(group.recordings)
-
-        assigned_count = 0
-
-        for assignment in assignments:
-            if group_recordings & assignment:
-                assigned_count += 1
-
-        assert assigned_count == 1
+        assert folds[group.name].test.recordings == group.recordings
 
 
-def test_random_group_split_rejects_invalid_ratios(acquisition_groups):
-    with pytest.raises(ValueError, match="between 0 and 1"):
-        random_group_split(acquisition_groups, 0.8, 0.3, -0.1)
+def test_leave_one_group_out_uses_the_other_groups_as_validation(acquisition_groups):
+    folds = leave_one_group_out(acquisition_groups)
+
+    assert set(folds["G3"].validation.recordings) == {
+        "other/1", "other/2", "other/3", "valve2/0",
+    }
 
 
-def test_random_group_split_rejects_ratios_not_summing_to_one(
-    acquisition_groups,
-):
-    with pytest.raises(ValueError, match="sum to 1"):
-        random_group_split(acquisition_groups, 0.5, 0.3, 0.3)
+def test_leave_one_group_out_has_no_train_set(acquisition_groups):
+    folds = leave_one_group_out(acquisition_groups)
+
+    assert all(fold.train.recordings == () for fold in folds.values())
 
 
-def test_random_group_split_requires_three_groups():
-    groups = (
-        AcquisitionGroup("G1", ("other/1",)),
-        AcquisitionGroup("G2", ("other/2",)),
+def test_leave_one_group_out_covers_every_recording_in_every_fold(acquisition_groups):
+    everything = [r for g in acquisition_groups for r in g.recordings]
+
+    for fold in leave_one_group_out(acquisition_groups).values():
+        check_coverage(fold, everything)
+
+
+def test_leave_one_group_out_tests_each_recording_exactly_once(acquisition_groups):
+    folds = leave_one_group_out(acquisition_groups)
+
+    tested = [r for fold in folds.values() for r in fold.test.recordings]
+
+    assert sorted(tested) == sorted(r for g in acquisition_groups for r in g.recordings)
+
+
+def test_leave_one_group_out_works_with_two_groups():
+    groups = (AcquisitionGroup("G1", ("other/1",)), AcquisitionGroup("G2", ("other/2",)))
+
+    assert list(leave_one_group_out(groups)) == ["G1", "G2"]
+
+
+def test_leave_one_group_out_requires_two_groups():
+    with pytest.raises(ValueError, match="At least two"):
+        leave_one_group_out((AcquisitionGroup("G1", ("other/1",)),))
+
+
+# check_coverage
+
+def test_check_coverage_accepts_a_complete_split():
+    splits = create_splits((), ("other/1",), ("other/2",))
+
+    check_coverage(splits, ["other/1", "other/2"])
+
+
+def test_check_coverage_rejects_missing_recordings():
+    splits = create_splits((), ("other/1",), ("other/2",))
+
+    with pytest.raises(ValueError, match="missing"):
+        check_coverage(splits, ["other/1", "other/2", "other/3"])
+
+
+def test_check_coverage_rejects_unknown_recordings():
+    splits = create_splits((), ("other/1",), ("other/9",))
+
+    with pytest.raises(ValueError, match="Unknown recordings"):
+        check_coverage(splits, ["other/1", "other/2"])
+
+
+# Frozen protocol file (configs/splits.yaml)
+
+CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "splits.yaml"
+
+
+@pytest.fixture(scope="module")
+def frozen_config():
+    with CONFIG_PATH.open(encoding="utf-8") as file:
+        return yaml.safe_load(file)
+
+
+@pytest.fixture(scope="module")
+def frozen_groups(frozen_config):
+    return tuple(
+        AcquisitionGroup(name, tuple(recordings))
+        for name, recordings in frozen_config["groups"].items()
     )
 
-    with pytest.raises(ValueError, match="At least three groups"):
-        random_group_split(groups, 0.5, 0.25, 0.25)
 
+def test_frozen_groups_have_the_expected_sizes(frozen_groups):
+    validate_groups(frozen_groups)
 
-# generate_grouped_splits
-
-def test_generates_twelve_grouped_splits(acquisition_groups):
-    splits = generate_grouped_splits(acquisition_groups)
-
-    assert len(splits) == 12
-
-
-
-def test_each_split_has_two_training_groups(acquisition_groups):
-    splits = generate_grouped_splits(acquisition_groups)
-
-    group_lookup = {
-        group.name: set(group.recordings)
-        for group in acquisition_groups
+    assert {g.name: len(g.recordings) for g in frozen_groups} == {
+        "G1": 10, "G2": 4, "G3": 16, "G4": 4,
     }
 
-    for split in splits:
-        training_group_count = sum(
-            bool(set(split.train.recordings) & recordings)
-            for recordings in group_lookup.values()
-        )
 
-        assert training_group_count == 2
-
-def test_no_recording_is_shared_between_splits(
-    acquisition_groups,
-):
-    splits = generate_grouped_splits(acquisition_groups)
-
-    for split in splits:
-        train = set(split.train.recordings)
-        validation = set(split.validation.recordings)
-        test = set(split.test.recordings)
-
-        assert not train & validation
-        assert not train & test
-        assert not validation & test
+def _protocol(frozen_config, frozen_groups, name):
+    protocol = frozen_config["protocols"][name]
+    return split_by_groups(
+        frozen_groups, tuple(protocol["train"]), tuple(protocol["validation"]), tuple(protocol["test"]),
+    )
 
 
-def test_each_group_stays_together(
-    acquisition_groups,
-):
-    splits = generate_grouped_splits(acquisition_groups)
+def test_protocol_a_two_set_form(frozen_config, frozen_groups):
+    splits = _protocol(frozen_config, frozen_groups, "A")
 
-    for split in splits:
-        assignments = (
-            set(split.train.recordings),
-            set(split.validation.recordings),
-            set(split.test.recordings),
-        )
-
-        for group in acquisition_groups:
-            group_recordings = set(group.recordings)
-
-            assigned_count = sum(
-                bool(group_recordings & assignment)
-                for assignment in assignments
-            )
-
-            assert assigned_count == 1
+    assert len(splits.train.recordings) == 0
+    assert len(splits.validation.recordings) == 14
+    assert len(splits.test.recordings) == 20
+    check_coverage(splits, [r for g in frozen_groups for r in g.recordings])
 
 
-def test_every_ordered_test_validation_pair_is_generated(
-    acquisition_groups,
-):
-    splits = generate_grouped_splits(acquisition_groups)
+def test_protocol_a_three_set_form_keeps_the_same_test_set(frozen_config, frozen_groups):
+    two_sets = _protocol(frozen_config, frozen_groups, "A")
+    three_sets = _protocol(frozen_config, frozen_groups, "A_three_set")
 
-    group_lookup = {
-        group.name: set(group.recordings)
-        for group in acquisition_groups
+    assert three_sets.test == two_sets.test
+    assert len(three_sets.train.recordings) == 10
+    assert len(three_sets.validation.recordings) == 4
+    assert set(three_sets.train.recordings) | set(three_sets.validation.recordings) == set(
+        two_sets.validation.recordings
+    )
+
+
+def test_protocol_b_has_four_folds(frozen_config, frozen_groups):
+    assert frozen_config["protocols"]["B"]["strategy"] == "leave_one_group_out"
+
+    folds = leave_one_group_out(frozen_groups)
+
+    assert {name: len(fold.test.recordings) for name, fold in folds.items()} == {
+        "G1": 10, "G2": 4, "G3": 16, "G4": 4,
     }
 
-    generated_pairs = set()
 
-    for split in splits:
-        test_group = next(
-            name
-            for name, recordings in group_lookup.items()
-            if set(split.test.recordings) == recordings
-        )
+# Real data (skipped when the dataset is not available)
 
-        validation_group = next(
-            name
-            for name, recordings in group_lookup.items()
-            if set(split.validation.recordings) == recordings
-        )
+REAL_ROOT = Path(os.environ.get("SKAB_DATA_DIR", "data/raw/skab"))
+needs_dataset = pytest.mark.skipif(
+    not REAL_ROOT.is_dir(), reason="SKAB dataset not found (set SKAB_DATA_DIR)."
+)
 
-        generated_pairs.add((test_group, validation_group))
 
-    expected_pairs = {
-        (test.name, validation.name)
-        for test in acquisition_groups
-        for validation in acquisition_groups
-        if test.name != validation.name
+def _start_time(recording: str) -> datetime:
+    folder, stem = recording.split("/")
+    with (REAL_ROOT / folder / f"{stem}.csv").open(encoding="utf-8", newline="") as file:
+        first_row = next(csv.DictReader(file, delimiter=";"))
+    return datetime.strptime(first_row["datetime"], "%Y-%m-%d %H:%M:%S")
+
+
+@needs_dataset
+def test_frozen_groups_cover_exactly_the_labelled_skab_recordings(frozen_groups):
+    on_disk = {
+        f"{path.parent.name}/{path.stem}"
+        for path in REAL_ROOT.glob("*/*.csv")
+        if path.parent.name != "anomaly-free"
     }
 
-    assert generated_pairs == expected_pairs
+    assert {r for g in frozen_groups for r in g.recordings} == on_disk
 
+
+@needs_dataset
+def test_frozen_groups_are_chronological_and_do_not_overlap_in_time(frozen_groups):
+    by_name = sorted(frozen_groups, key=lambda group: group.name)  # G1 < G2 < G3 < G4
+    spans = [
+        (min(starts), max(starts))
+        for starts in ([_start_time(r) for r in group.recordings] for group in by_name)
+    ]
+
+    for (_, previous_last), (next_first, _) in zip(spans, spans[1:]):
+        assert previous_last < next_first

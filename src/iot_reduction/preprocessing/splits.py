@@ -1,8 +1,14 @@
+"""Dataset splits defined at the level of acquisition groups.
 
+A group is a set of recordings acquired in the same session. Whole groups are assigned to a set,
+so recordings of one session never appear on both sides of a split.
+
+This module is pure: it only manipulates recording names. Reading the frozen protocol file
+(configs/splits.yaml) is the job of the experiments layer.
+"""
+
+from collections.abc import Iterable
 from dataclasses import dataclass
-import math
-
-from numpy import random
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +25,12 @@ class DatasetSplit:
 
 @dataclass(frozen=True, slots=True)
 class DataSplits:
+    """Train, validation and test sets of recording names.
+
+    The train set may be empty: while each recording is calibrated on its own first part, no
+    recordings are used for training. Validation and test must never be empty.
+    """
+
     train: DatasetSplit
     validation: DatasetSplit
     test: DatasetSplit
@@ -28,6 +40,12 @@ class DataSplits:
         validation = set(self.validation.recordings)
         test = set(self.test.recordings)
 
+        if not validation:
+            raise ValueError("The validation set cannot be empty.")
+
+        if not test:
+            raise ValueError("The test set cannot be empty.")
+
         if train & validation:
             raise ValueError("Train and validation sets must be disjoint.")
 
@@ -36,6 +54,7 @@ class DataSplits:
 
         if validation & test:
             raise ValueError("Validation and test sets must be disjoint.")
+
 
 @dataclass(frozen=True, slots=True)
 class AcquisitionGroup:
@@ -52,6 +71,7 @@ class AcquisitionGroup:
         if len(set(self.recordings)) != len(self.recordings):
             raise ValueError("A group cannot contain duplicate recordings.")
 
+
 def validate_groups(groups: tuple[AcquisitionGroup, ...]) -> None:
     names = [group.name for group in groups]
 
@@ -59,15 +79,14 @@ def validate_groups(groups: tuple[AcquisitionGroup, ...]) -> None:
         raise ValueError("Acquisition group names must be unique.")
 
     recordings = [
-        recording
-        for group in groups
-        for recording in group.recordings
-    ]
+            recording 
+            for group in groups 
+            for recording in group.recordings
+        ]
 
     if len(set(recordings)) != len(recordings):
-        raise ValueError(
-            "A recording cannot belong to multiple acquisition groups."
-        )
+        raise ValueError("A recording cannot belong to multiple acquisition groups.")
+
 
 def create_splits(
     train: tuple[str, ...],
@@ -80,44 +99,33 @@ def create_splits(
         test=DatasetSplit(test),
     )
 
+
 def split_by_groups(
     groups: tuple[AcquisitionGroup, ...],
     train_groups: tuple[str, ...],
     validation_groups: tuple[str, ...],
     test_groups: tuple[str, ...],
 ) -> DataSplits:
+    """Assign whole groups to the train, validation and test sets."""
     validate_groups(groups)
-
-    assignments = (
-        train_groups,
-        validation_groups,
-        test_groups,
-    )
 
     assigned_names = [
         name
-        for assignment in assignments
+        for assignment in (train_groups, validation_groups, test_groups)
         for name in assignment
     ]
 
     if len(set(assigned_names)) != len(assigned_names):
-        raise ValueError(
-            "An acquisition group cannot appear in multiple splits."
-        )
+        raise ValueError("An acquisition group cannot appear in multiple splits.")
 
-    known_groups = {group.name for group in groups}
-    unknown_groups = set(assigned_names) - known_groups
+    unknown_groups = set(assigned_names) - {group.name for group in groups}
 
     if unknown_groups:
-        raise ValueError(
-            f"Unknown acquisition groups: {sorted(unknown_groups)}"
-        )
+        raise ValueError(f"Unknown acquisition groups: {sorted(unknown_groups)}")
 
     group_lookup = {group.name: group for group in groups}
 
-    def collect_recordings(
-        group_names: tuple[str, ...],
-    ) -> tuple[str, ...]:
+    def collect_recordings(group_names: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(
             recording
             for group_name in group_names
@@ -131,100 +139,43 @@ def split_by_groups(
     )
 
 
-def random_group_split(
+def leave_one_group_out(
     groups: tuple[AcquisitionGroup, ...],
-    train_ratio: float,
-    validation_ratio: float,
-    test_ratio: float,
-    random_state: int | None = None,
-) -> DataSplits:
+) -> dict[str, DataSplits]:
+    """One fold per group: that group is the test set, all other groups are the validation set.
+
+    The result maps the held-out group name to its splits, in the order of `groups`. The train
+    set is empty in every fold (see DataSplits).
+    """
     validate_groups(groups)
 
-    ratios = (train_ratio, validation_ratio, test_ratio)
+    if len(groups) < 2:
+        raise ValueError("At least two acquisition groups are required.")
 
-    if any(not 0 < ratio < 1 for ratio in ratios):
-        raise ValueError("All split ratios must be between 0 and 1.")
-
-    if not math.isclose(sum(ratios), 1.0, rel_tol=1e-9, abs_tol=1e-9):
-        raise ValueError("Split ratios must sum to 1.")
-
-    if len(groups) < 3:
-        raise ValueError("At least three groups are required.")
-
-    shuffled_groups = list(groups)
-    random.default_rng(random_state).shuffle(shuffled_groups)
-
-    total = len(shuffled_groups)
-
-    train_count = round(total * train_ratio)
-    validation_count = round(total * validation_ratio)
-
-    train_count = max(1, train_count)
-    validation_count = max(1, validation_count)
-
-    if train_count + validation_count >= total:
-        train_count = total - 2
-        validation_count = 1
-
-    train_groups = tuple(
-        group.name for group in shuffled_groups[:train_count]
-    )
-
-    validation_groups = tuple(
-        group.name
-        for group in shuffled_groups[
-            train_count:train_count + validation_count
-        ]
-    )
-
-    test_groups = tuple(
-        group.name
-        for group in shuffled_groups[train_count + validation_count:]
-    )
-
-    return split_by_groups(
-        groups=groups,
-        train_groups=train_groups,
-        validation_groups=validation_groups,
-        test_groups=test_groups,
-    )
-
-
-
-
-def generate_grouped_splits(
-    groups: tuple[AcquisitionGroup, ...],
-) -> tuple[DataSplits, ...]:
-    validate_groups(groups)
-
-    if len(groups) < 3:
-        raise ValueError(
-            "At least three acquisition groups are required."
+    return {
+        held_out.name: split_by_groups(
+            groups=groups,
+            train_groups=(),
+            validation_groups=tuple(g.name for g in groups if g.name != held_out.name),
+            test_groups=(held_out.name,),
         )
+        for held_out in groups
+    }
 
-    splits = []
 
-    for test_group in groups:
-        for validation_group in groups:
-            if validation_group.name == test_group.name:
-                continue
+def check_coverage(splits: DataSplits, recordings: Iterable[str]) -> None:
+    """Check that every available recording is in exactly one set and no unknown one is."""
+    available = set(recordings)
+    assigned = {
+        *splits.train.recordings,
+        *splits.validation.recordings,
+        *splits.test.recordings,
+    }
 
-            train_groups = tuple(
-                group.name
-                for group in groups
-                if group.name not in {
-                    test_group.name,
-                    validation_group.name,
-                }
-            )
+    unknown = assigned - available
+    if unknown:
+        raise ValueError(f"Unknown recordings in the splits: {sorted(unknown)}")
 
-            splits.append(
-                split_by_groups(
-                    groups=groups,
-                    train_groups=train_groups,
-                    validation_groups=(validation_group.name,),
-                    test_groups=(test_group.name,),
-                )
-            )
-
-    return tuple(splits)
+    missing = available - assigned
+    if missing:
+        raise ValueError(f"Recordings missing from the splits: {sorted(missing)}")
