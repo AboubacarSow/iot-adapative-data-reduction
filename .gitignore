@@ -7,8 +7,10 @@ __pycache__/
 .ruff_cache/
 
 # Virtual environment
-.venv/
+.venv/*
 venv
+.venv
+.venv/
 .env
 !.env.example
 
