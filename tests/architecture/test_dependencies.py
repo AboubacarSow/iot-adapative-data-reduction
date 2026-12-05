@@ -18,8 +18,8 @@ ALLOWED = {
     "domain": set(),
     "ingestion": {"pandas", f"{ROOT}.domain"},
     "preprocessing": {f"{ROOT}.domain"},
+    "edge": {f"{ROOT}.domain"},
     "cloud": set(),
-    "edge": set(),
     "experiments": set(),
 }
 

@@ -16,10 +16,25 @@ dataset:
   calibration_fraction: 0.5  # first part of the normal segment, used for statistics and thresholds
   include_recovery: false    # false = stream cut at the end of the anomaly segment
   channels: informative
+  calibration_samples: 300
+  protocol: A                # a key of protocols in configs/splits.yaml
 
 channel_sets:
-  all: [Accelerometer1RMS, Accelerometer2RMS, Current, Pressure, Temperature, Thermocouple, Voltage, Volume Flow RateRMS]
-  informative: [Accelerometer1RMS, Accelerometer2RMS, Temperature, Thermocouple, Volume Flow RateRMS]
+  all: [
+    Accelerometer1RMS, 
+    Accelerometer2RMS, 
+    Current, 
+    Pressure, 
+    Temperature, 
+    Thermocouple, 
+    Voltage, 
+    Volume Flow RateRMS]
+  informative: [
+    Accelerometer1RMS, 
+    Accelerometer2RMS, 
+    Temperature, 
+    Thermocouple, 
+    Volume Flow RateRMS]
 
 reduction:
   policy: send_on_delta      # full | fixed_period | send_on_delta
